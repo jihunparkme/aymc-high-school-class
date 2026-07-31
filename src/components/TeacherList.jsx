@@ -1,16 +1,16 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import '../styles/StudentList.css'
 import '../styles/ClassManagement.css' // Reusing styles for filter chips
 import StudentCard from './StudentCard'
 import InputModal from './InputModal'
+import LoadingIndicator from './LoadingIndicator'
 import useWeekNavigation from '../hooks/useWeekNavigation'
 import { applyOptimisticUpdate } from '../utils/optimisticUpdate'
-import { updateTeacherAttendance, updateTeacherNotes, addTeacherPrayerRequest } from '../utils/dataManager'
+import { updateTeacherAttendance, updateTeacherNotes, addTeacherPrayerRequest, loadTeachersWeekData } from '../utils/dataManager'
+import { addPendingWrite, removePendingWrite } from '../utils/pendingWrites'
 
 export default function TeacherList({ 
   data, 
-  teacherDailyData,
-  setTeacherDailyData,
   onBack,
   onHome
 }) {
@@ -21,6 +21,39 @@ export default function TeacherList({
   const [filterType, setFilterType] = useState('all') // 'all' | 'attendance' | 'absent'
   const [assignmentFilter, setAssignmentFilter] = useState({ type: 'all', id: null }) // { type: 'grade' | 'team' | 'unassigned' | 'all', id: gradeId | teamId }
   const [searchTerm, setSearchTerm] = useState('')
+  const [teacherDailyData, setTeacherDailyData] = useState({})
+  // 현재 teacherDailyData가 어느 주차에 대한 응답인지 추적한다. 주차 이동
+  // 직후 fetch가 끝나기 전에는 이 값이 화면에 보여줄 주차와 달라지므로,
+  // 옛 주차 데이터를 새 라벨 아래 잘못 표시하지 않고 로딩 중(빈 상태)으로
+  // 취급한다.
+  const [loadedWeekId, setLoadedWeekId] = useState(null)
+  // 서버에 저장 중인 교사 id를 추적해, 화면 진입/주차 이동 시마다 다시
+  // 조회하는 백그라운드 fetch가 사용자가 방금 낙관적으로 반영한 값을
+  // 아직 반영되지 않은 옛 값으로 덮어쓰지 않도록 한다. 같은 교사에 대해
+  // 출결 토글과 기도제목/특이사항 저장이 동시에 진행 중일 수 있으므로
+  // 참조 카운트(Map)로 추적한다.
+  const pendingWritesRef = useRef(new Map())
+
+  useEffect(() => {
+    let cancelled = false
+    loadTeachersWeekData(weekId).then(result => {
+      if (cancelled) return
+      setTeacherDailyData(prev => {
+        const merged = { ...result }
+        pendingWritesRef.current.forEach((_count, id) => {
+          if (prev[id]) merged[id] = prev[id]
+        })
+        return merged
+      })
+      setLoadedWeekId(weekId)
+    })
+    return () => { cancelled = true }
+  }, [weekId])
+
+  // 아직 이 주차에 대한 fetch가 끝나지 않았다면(주차 이동 직후) 옛 데이터를
+  // 재사용하지 않고 빈 상태로 렌더링한다.
+  const isWeekDataLoading = loadedWeekId !== weekId
+  const displayTeacherDailyData = isWeekDataLoading ? {} : teacherDailyData
 
   const teachers = data.teachers || []
   const teams = data.teams || []
@@ -44,13 +77,14 @@ export default function TeacherList({
         assignmentMatch = true
         break
       
-      case 'grade':
+      case 'grade': {
         const grade = data.grades.find(g => g.gradeId === assignmentFilter.id)
         if (!grade) assignmentMatch = false
         else {
           assignmentMatch = grade.classes.some(cls => cls.teacherIds && cls.teacherIds.includes(t.id))
         }
         break
+      }
 
       case 'team':
         if (assignmentFilter.id === 'all_teams') {
@@ -60,13 +94,14 @@ export default function TeacherList({
         }
         break
 
-      case 'unassigned':
+      case 'unassigned': {
         const isAssignedToClass = data.grades.some(grade => 
           grade.classes.some(cls => cls.teacherIds && cls.teacherIds.includes(t.id))
         )
         const isAssignedToTeam = t.teamIds && t.teamIds.length > 0
         assignmentMatch = !isAssignedToClass && !isAssignedToTeam
         break
+      }
 
       default:
         assignmentMatch = true
@@ -75,7 +110,7 @@ export default function TeacherList({
 
     // 2. Attendance Filter
     if (filterType === 'all') return true
-    const weekData = teacherDailyData[t.id]?.[weekId]
+    const weekData = displayTeacherDailyData[t.id]?.[weekId]
     if (filterType === 'attendance') return weekData?.attendance === true
     if (filterType === 'absent') return weekData?.attendance !== true
     return true
@@ -98,20 +133,30 @@ export default function TeacherList({
     const type = modalType
     handleCloseModal()
 
-    if (type === 'prayer') {
-      setTeacherDailyData(applyOptimisticUpdate(teacherDailyData, id, weekId, w => { w.prayerRequests = content }))
-      await addTeacherPrayerRequest(id, weekId, content)
-    } else if (type === 'notes') {
-      setTeacherDailyData(applyOptimisticUpdate(teacherDailyData, id, weekId, w => { w.notes = content }))
-      await updateTeacherNotes(id, weekId, content)
+    addPendingWrite(pendingWritesRef, id)
+    try {
+      if (type === 'prayer') {
+        setTeacherDailyData(prev => applyOptimisticUpdate(prev, id, weekId, w => { w.prayerRequests = content }))
+        await addTeacherPrayerRequest(id, weekId, content)
+      } else if (type === 'notes') {
+        setTeacherDailyData(prev => applyOptimisticUpdate(prev, id, weekId, w => { w.notes = content }))
+        await updateTeacherNotes(id, weekId, content)
+      }
+    } finally {
+      removePendingWrite(pendingWritesRef, id)
     }
   }
 
   const handleToggleAttendance = async (teacherId) => {
-    const current = teacherDailyData[teacherId]?.[weekId]?.attendance || false
+    const current = displayTeacherDailyData[teacherId]?.[weekId]?.attendance || false
     const newAttendance = !current
-    setTeacherDailyData(applyOptimisticUpdate(teacherDailyData, teacherId, weekId, w => { w.attendance = newAttendance }))
-    await updateTeacherAttendance(teacherId, weekId, newAttendance)
+    addPendingWrite(pendingWritesRef, teacherId)
+    try {
+      setTeacherDailyData(prev => applyOptimisticUpdate(prev, teacherId, weekId, w => { w.attendance = newAttendance }))
+      await updateTeacherAttendance(teacherId, weekId, newAttendance)
+    } finally {
+      removePendingWrite(pendingWritesRef, teacherId)
+    }
   }
 
   const getAssignmentText = (teacher) => {
@@ -221,7 +266,7 @@ export default function TeacherList({
           onClick={() => setFilterType('attendance')}
         >
           출석 ({filteredTeachers.filter(t => {
-            const weekData = teacherDailyData[t.id]?.[weekId]
+            const weekData = displayTeacherDailyData[t.id]?.[weekId]
             return weekData?.attendance
           }).length}명)
         </button>
@@ -230,30 +275,34 @@ export default function TeacherList({
           onClick={() => setFilterType('absent')}
         >
           부재 ({filteredTeachers.filter(t => {
-            const weekData = teacherDailyData[t.id]?.[weekId]
+            const weekData = displayTeacherDailyData[t.id]?.[weekId]
             return !weekData?.attendance
           }).length}명)
         </button>
       </div>
 
       <div className="students-container">
-        {filteredTeachers.map(teacher => {
-          const dayData = teacherDailyData[teacher.id]?.[weekId] || {
-            prayerRequests: '',
-            notes: '',
-            attendance: false
-          }
-          return (
-            <StudentCard
-              key={teacher.id}
-              student={{ ...teacher, assignedText: getAssignmentText(teacher) }} // Pass assignment info
-              dayData={dayData}
-              onPrayerClick={() => handleOpenModal(teacher, 'prayer')}
-              onNotesClick={() => handleOpenModal(teacher, 'notes')}
-              onAttendanceClick={() => handleToggleAttendance(teacher.id)}
-            />
-          )
-        })}
+        {isWeekDataLoading ? (
+          <LoadingIndicator />
+        ) : (
+          filteredTeachers.map(teacher => {
+            const dayData = displayTeacherDailyData[teacher.id]?.[weekId] || {
+              prayerRequests: '',
+              notes: '',
+              attendance: false
+            }
+            return (
+              <StudentCard
+                key={teacher.id}
+                student={{ ...teacher, assignedText: getAssignmentText(teacher) }} // Pass assignment info
+                dayData={dayData}
+                onPrayerClick={() => handleOpenModal(teacher, 'prayer')}
+                onNotesClick={() => handleOpenModal(teacher, 'notes')}
+                onAttendanceClick={() => handleToggleAttendance(teacher.id)}
+              />
+            )
+          })
+        )}
       </div>
 
       {modalType && selectedTeacher && (
@@ -262,8 +311,8 @@ export default function TeacherList({
           student={selectedTeacher}
           modalType={modalType}
           currentContent={selectedTeacher && modalType === 'prayer' 
-            ? (teacherDailyData[selectedTeacher.id]?.[weekId]?.prayerRequests || '')
-            : (teacherDailyData[selectedTeacher.id]?.[weekId]?.notes || '')}
+            ? (displayTeacherDailyData[selectedTeacher.id]?.[weekId]?.prayerRequests || '')
+            : (displayTeacherDailyData[selectedTeacher.id]?.[weekId]?.notes || '')}
           onClose={handleCloseModal}
           onSave={handleSave}
         />

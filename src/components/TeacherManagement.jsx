@@ -26,10 +26,11 @@ export default function TeacherManagement({ data, onDataUpdate }) {
       case 'all':
         return true
       
-      case 'grade':
+      case 'grade': {
         const grade = data.grades.find(g => g.gradeId === filter.id)
         if (!grade) return false
         return grade.classes.some(cls => cls.teacherIds && cls.teacherIds.includes(teacher.id))
+      }
 
       case 'team':
         if (filter.id === 'all_teams') {
@@ -37,12 +38,13 @@ export default function TeacherManagement({ data, onDataUpdate }) {
         }
         return teacher.teamIds && teacher.teamIds.includes(filter.id)
 
-      case 'unassigned':
+      case 'unassigned': {
         const isAssignedToClass = data.grades.some(grade => 
           grade.classes.some(cls => cls.teacherIds && cls.teacherIds.includes(teacher.id))
         )
         const isAssignedToTeam = teacher.teamIds && teacher.teamIds.length > 0
         return !isAssignedToClass && !isAssignedToTeam
+      }
 
       default:
         return true

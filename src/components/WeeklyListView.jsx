@@ -1,5 +1,7 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import useWeekNavigation from '../hooks/useWeekNavigation'
+import { loadWeekData } from '../utils/dataManager'
+import LoadingIndicator from './LoadingIndicator'
 import '../styles/PrayerView.css'
 
 const formatCreatedAt = (isoString) => {
@@ -16,7 +18,7 @@ const formatCreatedAt = (isoString) => {
 /**
  * Shared component for PrayerView and NotesView.
  * Props:
- *   - data, dailyData, teacherDailyData: app data
+ *   - data: app data (grades/classes/students/teachers structure)
  *   - title: header title string
  *   - emptyMessage: message when no items
  *   - countLabel: label prefix for item count
@@ -24,12 +26,37 @@ const formatCreatedAt = (isoString) => {
  *   - extractItems: (weekData) => Array<string> — extracts content items from a week record
  */
 export default function WeeklyListView({
-  data, dailyData, teacherDailyData,
+  data,
   title, emptyMessage, countLabel, itemClassName,
   showCount = true,
   extractItems
 }) {
   const { weekId, weekDateRange, goToPrevWeek, goToNextWeek, goToThisWeek } = useWeekNavigation()
+
+  const [dailyData, setDailyData] = useState({})
+  const [teacherDailyData, setTeacherDailyData] = useState({})
+  // 현재 dailyData/teacherDailyData가 어느 주차에 대한 응답인지 추적한다.
+  // 주차 이동 직후 fetch가 끝나기 전에는 이 값이 화면에 보여줄 주차와
+  // 달라지므로, 옛 주차 데이터를 새 라벨 아래 잘못 표시하지 않고 로딩
+  // 중(빈 상태)으로 취급한다.
+  const [loadedWeekId, setLoadedWeekId] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    loadWeekData(weekId).then(({ dailyData: weekDaily, teacherDailyData: weekTeacherDaily }) => {
+      if (cancelled) return
+      setDailyData(weekDaily)
+      setTeacherDailyData(weekTeacherDaily)
+      setLoadedWeekId(weekId)
+    })
+    return () => { cancelled = true }
+  }, [weekId])
+
+  // 아직 이 주차에 대한 fetch가 끝나지 않았다면(주차 이동 직후) 옛 데이터를
+  // 재사용하지 않고 빈 상태로 렌더링한다.
+  const isWeekDataLoading = loadedWeekId !== weekId
+  const displayDailyData = isWeekDataLoading ? {} : dailyData
+  const displayTeacherDailyData = isWeekDataLoading ? {} : teacherDailyData
 
   const [searchTerm, setSearchTerm] = useState('')
 
@@ -39,7 +66,7 @@ export default function WeeklyListView({
   data.grades.forEach(grade => {
     grade.classes.forEach(classItem => {
       classItem.students.forEach(student => {
-        const weekData = dailyData[student.studentId]?.[weekId]
+        const weekData = displayDailyData[student.studentId]?.[weekId]
         if (!weekData) return
         const items = extractItems(weekData)
         items.forEach(content => {
@@ -59,9 +86,9 @@ export default function WeeklyListView({
   })
 
   // 교사 데이터 수집
-  if (data.teachers && teacherDailyData) {
+  if (data.teachers && displayTeacherDailyData) {
     data.teachers.forEach(teacher => {
-      const weekData = teacherDailyData[teacher.id]?.[weekId]
+      const weekData = displayTeacherDailyData[teacher.id]?.[weekId]
       if (!weekData) return
       const items = extractItems(weekData)
       items.forEach(content => {
@@ -124,7 +151,9 @@ export default function WeeklyListView({
 
       {showCount && <h3>{countLabel} ({filteredItems.length}개)</h3>}
       
-      {filteredItems.length === 0 ? (
+      {isWeekDataLoading ? (
+        <LoadingIndicator />
+      ) : filteredItems.length === 0 ? (
         <p className="empty-message">
           {searchTerm ? '검색 결과가 없습니다.' : emptyMessage}
         </p>

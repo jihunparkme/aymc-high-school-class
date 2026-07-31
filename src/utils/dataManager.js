@@ -208,6 +208,37 @@ const transformTeacherDailyData = (records) => transformWeeklyData(records, 'tea
 
 // --- Data Loading (Supabase) ---
 
+// Supabase REST API caps each response at 1000 rows by default. weekly_records /
+// teacher_weekly_records grow unbounded (one row per student/teacher per week), so a
+// single `.select('*')` silently drops rows past the 1000th once the table grows past
+// that size — making recently saved attendance/prayer data appear "reset" after reload.
+// Page through with `.range()` until a page returns fewer rows than requested.
+// `applyFilter` optionally narrows the query (e.g. `.eq('week_id', weekId)`) before paging.
+const fetchAllRows = async (table, applyFilter = (query) => query) => {
+  const pageSize = 1000
+  let rows = []
+  let from = 0
+
+  while (true) {
+    const { data, error } = await applyFilter(
+      supabase.from(table).select('*')
+    )
+      .order('id')
+      .range(from, from + pageSize - 1)
+
+    if (error) return { data: null, error }
+    rows = rows.concat(data)
+    if (data.length < pageSize) break
+    from += pageSize
+  }
+
+  return { data: rows, error: null }
+}
+
+// 학년/반/학생/교사/팀 구조 데이터만 로드한다. 화면 전환(학년→반→학생) 탐색에
+// 필요한 최소한의 데이터로, 무한히 쌓이는 주간 출결 기록(weekly_records /
+// teacher_weekly_records)은 포함하지 않는다 — 이 기록들은 실제로 화면에 표시되는
+// 특정 주차 단위로 loadWeekData()를 통해 필요할 때만 조회한다.
 export const loadFromSupabase = async () => {
   try {
     const [
@@ -215,8 +246,6 @@ export const loadFromSupabase = async () => {
       { data: teachers, error: teachersError },
       { data: classes, error: classesError },
       { data: students, error: studentsError },
-      { data: weeklyRecords, error: recordsError },
-      { data: teacherWeeklyRecords, error: teacherRecordsError },
       { data: teams, error: teamsError },
       { data: teacherTeams, error: teacherTeamsError }
     ] = await Promise.all([
@@ -239,8 +268,6 @@ export const loadFromSupabase = async () => {
         )
       `).order('id'),
       supabase.from('students').select('*').order('id'),
-      supabase.from('weekly_records').select('*'),
-      supabase.from('teacher_weekly_records').select('*'),
       supabase.from('teams').select('*').order('id'),
       supabase.from('teacher_teams').select('*')
     ])
@@ -249,20 +276,109 @@ export const loadFromSupabase = async () => {
     if (teachersError) throw teachersError
     if (classesError) throw classesError
     if (studentsError) throw studentsError
-    if (recordsError) throw recordsError
-    if (teacherRecordsError) throw teacherRecordsError
     if (teamsError) throw teamsError;
     if (teacherTeamsError) throw teacherTeamsError;
 
     const schoolData = transformSchoolData(grades, classes, students, teachers, teams, teacherTeams)
-    const dailyData = transformDailyData(weeklyRecords)
-    const teacherDailyData = transformTeacherDailyData(teacherWeeklyRecords)
 
-    return { data: schoolData, dailyData, teacherDailyData }
+    return { data: schoolData }
 
   } catch (error) {
     console.error('Failed to load data from Supabase:', error)
-    return { data: null, dailyData: {}, teacherDailyData: {} }
+    return { data: null }
+  }
+}
+
+// 특정 주차(weekId)의 출결/기도제목/특이사항만 조회한다. 학생 출결 화면,
+// 교사 출결 화면, 출결 관리, 기도제목/특이사항 목록 등은 항상 한 번에 한 주차만
+// 보여주므로, 페이지를 열거나 주차를 이동할 때마다 이 함수로 해당 주차 데이터만
+// 가져오면 전체 이력을 미리 로드할 필요가 없다.
+export const loadWeekData = async (weekId) => {
+  try {
+    const [
+      { data: weeklyRecords, error: recordsError },
+      { data: teacherWeeklyRecords, error: teacherRecordsError }
+    ] = await Promise.all([
+      fetchAllRows('weekly_records', (query) => query.eq('week_id', weekId)),
+      fetchAllRows('teacher_weekly_records', (query) => query.eq('week_id', weekId))
+    ])
+
+    if (recordsError) throw recordsError
+    if (teacherRecordsError) throw teacherRecordsError
+
+    return {
+      dailyData: transformDailyData(weeklyRecords),
+      teacherDailyData: transformTeacherDailyData(teacherWeeklyRecords)
+    }
+  } catch (error) {
+    console.error(`Failed to load week data (${weekId}) from Supabase:`, error)
+    return { dailyData: {}, teacherDailyData: {} }
+  }
+}
+
+// 특정 반(class)의 학생들에 대한 한 주차 출결/기도제목/특이사항만 조회한다.
+// StudentList는 항상 선택된 반의 학생만 화면에 보여주므로, 다른 반까지 포함한
+// weekly_records 전체를 캐시해두고 재사용하는 대신 studentIds로 필터링해
+// 화면에 진입하거나 주차를 이동할 때마다 필요한 행만 그때그때 조회한다.
+export const loadStudentsWeekData = async (studentIds, weekId) => {
+  if (!studentIds || studentIds.length === 0) return {}
+  try {
+    const parsedIds = studentIds.map(id => parseInt(id))
+    const { data: weeklyRecords, error } = await fetchAllRows(
+      'weekly_records',
+      (query) => query.eq('week_id', weekId).in('student_id', parsedIds)
+    )
+
+    if (error) throw error
+
+    return transformDailyData(weeklyRecords)
+  } catch (error) {
+    console.error(`Failed to load class week data (${weekId}) from Supabase:`, error)
+    return {}
+  }
+}
+
+// 교사 출결 화면(TeacherList)의 한 주차 출결/기도제목/특이사항만 조회한다.
+// 화면에 진입하거나 주차를 이동할 때마다 그 주차의 teacher_weekly_records만
+// 새로 조회하며, 이전에 조회한 주차 데이터를 누적 캐시해두지 않는다.
+export const loadTeachersWeekData = async (weekId) => {
+  try {
+    const { data: teacherWeeklyRecords, error } = await fetchAllRows(
+      'teacher_weekly_records',
+      (query) => query.eq('week_id', weekId)
+    )
+
+    if (error) throw error
+
+    return transformTeacherDailyData(teacherWeeklyRecords)
+  } catch (error) {
+    console.error(`Failed to load teacher week data (${weekId}) from Supabase:`, error)
+    return {}
+  }
+}
+
+// 전체 주차 이력을 한 번에 로드한다. 데이터 관리(연간 통계, CSV 내보내기) 화면처럼
+// 모든 주차를 가로질러 집계해야 하는 화면에서만 필요할 때 호출한다.
+export const loadAllWeeklyData = async () => {
+  try {
+    const [
+      { data: weeklyRecords, error: recordsError },
+      { data: teacherWeeklyRecords, error: teacherRecordsError }
+    ] = await Promise.all([
+      fetchAllRows('weekly_records'),
+      fetchAllRows('teacher_weekly_records')
+    ])
+
+    if (recordsError) throw recordsError
+    if (teacherRecordsError) throw teacherRecordsError
+
+    return {
+      dailyData: transformDailyData(weeklyRecords),
+      teacherDailyData: transformTeacherDailyData(teacherWeeklyRecords)
+    }
+  } catch (error) {
+    console.error('Failed to load all weekly data from Supabase:', error)
+    return { dailyData: {}, teacherDailyData: {} }
   }
 }
 

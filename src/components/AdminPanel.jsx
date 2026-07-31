@@ -11,10 +11,6 @@ import DataManagement from './DataManagement'
 export default function AdminPanel({ 
   data, 
   setData, 
-  dailyData, 
-  setDailyData,
-  teacherDailyData,
-  setTeacherDailyData,
   onBack, 
   onHome 
 }) {
@@ -79,27 +75,13 @@ export default function AdminPanel({
 
       <div className="admin-content">
         {activeTab === 'attendance' && (
-          <AttendanceManagement 
-            data={data} 
-            dailyData={dailyData}
-            setDailyData={setDailyData}
-            teacherDailyData={teacherDailyData}
-            setTeacherDailyData={setTeacherDailyData}
-          />
+          <AttendanceManagement data={data} />
         )}
         {activeTab === 'prayer' && (
-          <PrayerView 
-            data={data} 
-            dailyData={dailyData} 
-            teacherDailyData={teacherDailyData} 
-          />
+          <PrayerView data={data} />
         )}
         {activeTab === 'notes' && (
-          <NotesView 
-            data={data} 
-            dailyData={dailyData} 
-            teacherDailyData={teacherDailyData} 
-          />
+          <NotesView data={data} />
         )}
         {activeTab === 'class' && (
           <ClassManagement data={data} onDataUpdate={setData} />
@@ -111,11 +93,7 @@ export default function AdminPanel({
           <StudentManagement data={data} onDataUpdate={setData} />
         )}
         {activeTab === 'data' && (
-          <DataManagement 
-            data={data} 
-            dailyData={dailyData} 
-            teacherDailyData={teacherDailyData}
-          />
+          <DataManagement data={data} />
         )}
       </div>
     </div>

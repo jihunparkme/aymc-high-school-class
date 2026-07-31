@@ -12,21 +12,21 @@ import { loadFromSupabase } from './utils/dataManager'
 function App() {
   const [appState, setAppState] = useState('gradeSelect')
   const [data, setData] = useState(null)
-  const [dailyData, setDailyData] = useState({})
-  const [teacherDailyData, setTeacherDailyData] = useState({})
   const [selectedGrade, setSelectedGrade] = useState(null)
   const [selectedClass, setSelectedClass] = useState(null)
   const [isLoading, setIsLoading] = useState(true)
   const [showPasswordModal, setShowPasswordModal] = useState(false)
 
-  // 초기 데이터 로드
+  // 초기 데이터 로드: 학년/반/학생/교사 등 화면 탐색에 필요한 구조 데이터만
+  // 가져온다. 주간 출결/기도제목/특이사항(weekly_records, teacher_weekly_records)은
+  // 여기서 전역 상태로 불러와 캐시해두지 않는다 — 각 화면(StudentList,
+  // TeacherList, AttendanceManagement, PrayerView/NotesView, DataManagement)이
+  // 실제로 필요한 범위(반/주차/전체)만 그때그때 직접 조회한다.
   useEffect(() => {
     const loadData = async () => {
       try {
         const loaded = await loadFromSupabase()
         setData(loaded.data)
-        setDailyData(loaded.dailyData)
-        setTeacherDailyData(loaded.teacherDailyData || {})
       } catch (error) {
         console.error('Failed to load data:', error)
       } finally {
@@ -109,8 +109,6 @@ function App() {
         <StudentList
           data={data}
           setData={setData}
-          dailyData={dailyData}
-          setDailyData={setDailyData}
           selectedGrade={selectedGrade}
           selectedClass={selectedClass}
           onBack={goBack}
@@ -121,8 +119,6 @@ function App() {
       {appState === 'teacherList' && (
         <TeacherList
           data={data}
-          teacherDailyData={teacherDailyData}
-          setTeacherDailyData={setTeacherDailyData}
           onBack={goBack}
           onHome={goHome}
         />
@@ -132,10 +128,6 @@ function App() {
         <AdminPanel
           data={data}
           setData={setData}
-          dailyData={dailyData}
-          setDailyData={setDailyData}
-          teacherDailyData={teacherDailyData}
-          setTeacherDailyData={setTeacherDailyData}
           onBack={goBack}
           onHome={goHome}
         />

@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import useWeekNavigation from '../hooks/useWeekNavigation'
-import { updateAttendance, updateTeacherAttendance } from '../utils/dataManager'
+import { updateAttendance, updateTeacherAttendance, loadWeekData } from '../utils/dataManager'
+import { addPendingWrite, removePendingWrite } from '../utils/pendingWrites'
+import LoadingIndicator from './LoadingIndicator'
 import '../styles/AttendanceManagement.css'
 
 const formatAttendanceTime = (isoString) => {
@@ -13,8 +15,51 @@ const formatAttendanceTime = (isoString) => {
   return `${mm}/${dd} ${hh}:${min}`
 }
 
-export default function AttendanceManagement({ data, dailyData, setDailyData, teacherDailyData, setTeacherDailyData }) {
+export default function AttendanceManagement({ data }) {
   const { weekId, weekDateRange, goToPrevWeek, goToNextWeek, goToThisWeek } = useWeekNavigation()
+
+  const [dailyData, setDailyData] = useState({})
+  const [teacherDailyData, setTeacherDailyData] = useState({})
+  // 현재 dailyData/teacherDailyData가 어느 주차에 대한 응답인지 추적한다.
+  // 주차 이동 직후 fetch가 끝나기 전에는 이 값이 화면에 보여줄 주차와
+  // 달라지므로, 옛 주차 데이터를 새 라벨 아래 잘못 표시하지 않고 로딩
+  // 중(빈 상태)으로 취급한다.
+  const [loadedWeekId, setLoadedWeekId] = useState(null)
+  // 서버에 저장 중인 학생/교사 id를 추적해, 주차 이동 시마다 다시 조회하는
+  // 백그라운드 fetch가 사용자가 방금 반영한 출결 값을 아직 반영되지 않은
+  // 옛 값으로 덮어쓰지 않도록 한다. 같은 학생/교사에 대해 저장이 겹칠 수
+  // 있으므로 참조 카운트(Map)로 추적한다.
+  const pendingWritesRef = useRef(new Map())
+  const pendingTeacherWritesRef = useRef(new Map())
+
+  useEffect(() => {
+    let cancelled = false
+    loadWeekData(weekId).then(({ dailyData: weekDaily, teacherDailyData: weekTeacherDaily }) => {
+      if (cancelled) return
+      setDailyData(prev => {
+        const merged = { ...weekDaily }
+        pendingWritesRef.current.forEach((_count, id) => {
+          if (prev[id]) merged[id] = prev[id]
+        })
+        return merged
+      })
+      setTeacherDailyData(prev => {
+        const merged = { ...weekTeacherDaily }
+        pendingTeacherWritesRef.current.forEach((_count, id) => {
+          if (prev[id]) merged[id] = prev[id]
+        })
+        return merged
+      })
+      setLoadedWeekId(weekId)
+    })
+    return () => { cancelled = true }
+  }, [weekId])
+
+  // 아직 이 주차에 대한 fetch가 끝나지 않았다면(주차 이동 직후) 옛 데이터를
+  // 재사용하지 않고 빈 상태로 렌더링한다.
+  const isWeekDataLoading = loadedWeekId !== weekId
+  const displayDailyData = isWeekDataLoading ? {} : dailyData
+  const displayTeacherDailyData = isWeekDataLoading ? {} : teacherDailyData
 
   const [selectedGradeId, setSelectedGradeId] = useState('all') // 'all', 'teachers', 또는 특정 gradeId
   const [confirmModal, setConfirmModal] = useState({
@@ -66,31 +111,41 @@ export default function AttendanceManagement({ data, dailyData, setDailyData, te
     const { studentId, newStatus, isTeacher } = confirmModal
     
     if (isTeacher) {
-      await updateTeacherAttendance(studentId, weekId, newStatus)
-      // 교사 데이터 업데이트
-      setTeacherDailyData(prev => ({
-        ...prev,
-        [studentId]: {
-          ...prev[studentId],
-          [weekId]: {
-            ...prev[studentId]?.[weekId],
-            attendance: newStatus
+      addPendingWrite(pendingTeacherWritesRef, studentId)
+      try {
+        await updateTeacherAttendance(studentId, weekId, newStatus)
+        // 교사 데이터 업데이트
+        setTeacherDailyData(prev => ({
+          ...prev,
+          [studentId]: {
+            ...prev[studentId],
+            [weekId]: {
+              ...prev[studentId]?.[weekId],
+              attendance: newStatus
+            }
           }
-        }
-      }))
+        }))
+      } finally {
+        removePendingWrite(pendingTeacherWritesRef, studentId)
+      }
     } else {
-      await updateAttendance(studentId, weekId, newStatus)
-      // 학생 데이터 업데이트
-      setDailyData(prev => ({
-        ...prev,
-        [studentId]: {
-          ...prev[studentId],
-          [weekId]: {
-            ...prev[studentId]?.[weekId],
-            attendance: newStatus
+      addPendingWrite(pendingWritesRef, studentId)
+      try {
+        await updateAttendance(studentId, weekId, newStatus)
+        // 학생 데이터 업데이트
+        setDailyData(prev => ({
+          ...prev,
+          [studentId]: {
+            ...prev[studentId],
+            [weekId]: {
+              ...prev[studentId]?.[weekId],
+              attendance: newStatus
+            }
           }
-        }
-      }))
+        }))
+      } finally {
+        removePendingWrite(pendingWritesRef, studentId)
+      }
     }
     
     setConfirmModal({ ...confirmModal, isOpen: false })
@@ -143,77 +198,83 @@ export default function AttendanceManagement({ data, dailyData, setDailyData, te
         </button>
       </div>
 
-      {filteredGrades.map(grade => (
-        <div key={grade.gradeId} className="grade-section">
-          <h3>{grade.gradeName}</h3>
-          {grade.classes.map(classItem => {
-            const total = classItem.students.length
-            const present = classItem.students.filter(s => dailyData[s.studentId]?.[weekId]?.attendance).length
-            const absent = total - present
-            
-            return (
-              <div key={classItem.classId} className="class-section">
-                <h4>{classItem.className} ({classItem.teacherName})<br/>출석: {present}명 / 결석: {absent}명</h4>
-                <div className="student-attendance-list">
-                  {classItem.students.map(student => {
-                    const weekData = dailyData[student.studentId]?.[weekId]
-                    const isPresent = weekData?.attendance
-                    const checkedAt = formatAttendanceTime(weekData?.createdAt)
-                    return (
-                      <div 
-                        key={student.studentId} 
-                        className={`student-tag ${isPresent ? 'present' : 'absent'}`}
-                        onClick={() => handleStudentClick(student.studentId, student.name, isPresent)}
-                        style={{ cursor: 'pointer' }}
-                        data-tooltip={isPresent && checkedAt ? `${checkedAt}` : null}
-                      >
-                        {student.name}
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            )
-          })}
-        </div>
-      ))}
-
-      {showTeachers && data.teachers && (
-        <div className="grade-section">
-          <h3>교사</h3>
-          <div className="class-section">
-            {(() => {
-              const teachers = data.teachers
-              const total = teachers.length
-              const present = teachers.filter(t => teacherDailyData?.[t.id]?.[weekId]?.attendance).length
-              const absent = total - present
-              
-              return (
-                <>
-                  <h4>전체 교사<br/>출석: {present}명 / 결석: {absent}명</h4>
-                  <div className="student-attendance-list">
-                    {teachers.map(teacher => {
-                      const weekData = teacherDailyData?.[teacher.id]?.[weekId]
-                      const isPresent = weekData?.attendance
-                      const checkedAt = formatAttendanceTime(weekData?.createdAt)
-                      return (
-                        <div 
-                          key={teacher.id} 
-                          className={`student-tag ${isPresent ? 'present' : 'absent'}`}
-                          onClick={() => handleTeacherClick(teacher.id, teacher.name, isPresent)}
-                          style={{ cursor: 'pointer' }}
-                          data-tooltip={isPresent && checkedAt ? `${checkedAt}` : null}
-                        >
-                          {teacher.name}
-                        </div>
-                      )
-                    })}
+      {isWeekDataLoading ? (
+        <LoadingIndicator />
+      ) : (
+        <>
+          {filteredGrades.map(grade => (
+            <div key={grade.gradeId} className="grade-section">
+              <h3>{grade.gradeName}</h3>
+              {grade.classes.map(classItem => {
+                const total = classItem.students.length
+                const present = classItem.students.filter(s => displayDailyData[s.studentId]?.[weekId]?.attendance).length
+                const absent = total - present
+                
+                return (
+                  <div key={classItem.classId} className="class-section">
+                    <h4>{classItem.className} ({classItem.teacherName})<br/>출석: {present}명 / 결석: {absent}명</h4>
+                    <div className="student-attendance-list">
+                      {classItem.students.map(student => {
+                        const weekData = displayDailyData[student.studentId]?.[weekId]
+                        const isPresent = weekData?.attendance
+                        const checkedAt = formatAttendanceTime(weekData?.createdAt)
+                        return (
+                          <div 
+                            key={student.studentId} 
+                            className={`student-tag ${isPresent ? 'present' : 'absent'}`}
+                            onClick={() => handleStudentClick(student.studentId, student.name, isPresent)}
+                            style={{ cursor: 'pointer' }}
+                            data-tooltip={isPresent && checkedAt ? `${checkedAt}` : null}
+                          >
+                            {student.name}
+                          </div>
+                        )
+                      })}
+                    </div>
                   </div>
-                </>
-              )
-            })()}
-          </div>
-        </div>
+                )
+              })}
+            </div>
+          ))}
+
+          {showTeachers && data.teachers && (
+            <div className="grade-section">
+              <h3>교사</h3>
+              <div className="class-section">
+                {(() => {
+                  const teachers = data.teachers
+                  const total = teachers.length
+                  const present = teachers.filter(t => displayTeacherDailyData?.[t.id]?.[weekId]?.attendance).length
+                  const absent = total - present
+                  
+                  return (
+                    <>
+                      <h4>전체 교사<br/>출석: {present}명 / 결석: {absent}명</h4>
+                      <div className="student-attendance-list">
+                        {teachers.map(teacher => {
+                          const weekData = displayTeacherDailyData?.[teacher.id]?.[weekId]
+                          const isPresent = weekData?.attendance
+                          const checkedAt = formatAttendanceTime(weekData?.createdAt)
+                          return (
+                            <div 
+                              key={teacher.id} 
+                              className={`student-tag ${isPresent ? 'present' : 'absent'}`}
+                              onClick={() => handleTeacherClick(teacher.id, teacher.name, isPresent)}
+                              style={{ cursor: 'pointer' }}
+                              data-tooltip={isPresent && checkedAt ? `${checkedAt}` : null}
+                            >
+                              {teacher.name}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </>
+                  )
+                })()}
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {/* 출결 상태 변경 확인 모달 */}

@@ -1,9 +1,28 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import '../styles/DataManagement.css'
-import { getWeekId } from '../utils/dataManager'
+import { getWeekId, loadAllWeeklyData } from '../utils/dataManager'
+import LoadingIndicator from './LoadingIndicator'
 
-export default function DataManagement({ data, dailyData, teacherDailyData }) {
+export default function DataManagement({ data }) {
   const today = new Date()
+
+  const [dailyData, setDailyData] = useState({})
+  const [teacherDailyData, setTeacherDailyData] = useState({})
+  // 연간/월별 출결 집계에 필요한 전체 주간 데이터를 아직 조회하지 못한
+  // 동안(수 초 소요될 수 있음) 통계 영역이 0명/0%로 잘못 표시되지 않도록
+  // 로딩 상태를 별도로 추적한다.
+  const [isWeeklyDataLoading, setIsWeeklyDataLoading] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+    loadAllWeeklyData().then(({ dailyData: allDaily, teacherDailyData: allTeacherDaily }) => {
+      if (cancelled) return
+      setDailyData(allDaily)
+      setTeacherDailyData(allTeacherDaily)
+      setIsWeeklyDataLoading(false)
+    })
+    return () => { cancelled = true }
+  }, [])
   const [selectedYear, setSelectedYear] = useState(today.getFullYear())
   const [selectedMonth, setSelectedMonth] = useState(today.getMonth() + 1)
   const [selectedGradeId, setSelectedGradeId] = useState('all') // Default to 'all'
@@ -328,59 +347,65 @@ export default function DataManagement({ data, dailyData, teacherDailyData }) {
           </select>
         </div>
 
-        {renderChart()}
+        {isWeeklyDataLoading ? (
+          <LoadingIndicator />
+        ) : (
+          <>
+            {renderChart()}
 
-        <div className="heading-with-badge">
-          <h4>{selectedMonth}월 상세 출결 집계</h4>
-          {monthlyTotalStats.rate >= 0 && (
-            <span className="monthly-rate-badge">
-              평균 {monthlyTotalStats.rate}%
-            </span>
-          )}
-        </div>
-        
-        <div className="filters">
-          <select 
-            value={selectedMonth} 
-            onChange={(e) => setSelectedMonth(Number(e.target.value))}
-            className="filter-select"
-          >
-            {monthOptions.map(month => (
-              <option key={month} value={month}>{month}월</option>
-            ))}
-          </select>
-        </div>
-
-        <div className="stats-table-container">
-          <table className="stats-table">
-            <thead>
-              <tr>
-                <th>주차</th>
-                <th>재적</th>
-                <th>출석</th>
-                <th>결석</th>
-                <th>출석률</th>
-              </tr>
-            </thead>
-            <tbody>
-              {statistics.length > 0 ? (
-                statistics.map(stat => (
-                  <tr key={stat.weekId}>
-                    <td>{stat.weekId}</td>
-                    <td>{stat.total}명</td>
-                    <td className="present-text">{stat.present}명</td>
-                    <td className="absent-text">{stat.absent}명</td>
-                    <td>{stat.rate}%</td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan="5" className="empty-cell">데이터가 없습니다.</td>
-                </tr>
+            <div className="heading-with-badge">
+              <h4>{selectedMonth}월 상세 출결 집계</h4>
+              {monthlyTotalStats.rate >= 0 && (
+                <span className="monthly-rate-badge">
+                  평균 {monthlyTotalStats.rate}%
+                </span>
               )}
-            </tbody>
-          </table>
-        </div>
+            </div>
+            
+            <div className="filters">
+              <select 
+                value={selectedMonth} 
+                onChange={(e) => setSelectedMonth(Number(e.target.value))}
+                className="filter-select"
+              >
+                {monthOptions.map(month => (
+                  <option key={month} value={month}>{month}월</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="stats-table-container">
+              <table className="stats-table">
+                <thead>
+                  <tr>
+                    <th>주차</th>
+                    <th>재적</th>
+                    <th>출석</th>
+                    <th>결석</th>
+                    <th>출석률</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {statistics.length > 0 ? (
+                    statistics.map(stat => (
+                      <tr key={stat.weekId}>
+                        <td>{stat.weekId}</td>
+                        <td>{stat.total}명</td>
+                        <td className="present-text">{stat.present}명</td>
+                        <td className="absent-text">{stat.absent}명</td>
+                        <td>{stat.rate}%</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan="5" className="empty-cell">데이터가 없습니다.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
       </div>
     </div>
   )
