@@ -2,6 +2,8 @@
 
 교회 고등부 분반 담임선생님들이 학생/교사의 출결, 기도제목, 특이사항을 효율적으로 관리할 수 있도록 돕는 웹 애플리케이션입니다. 별도 라우터 없이 React state(`appState`)와 `window.history`로 화면 전환을 구현한 Vite 기반 SPA입니다.
 
+![Image](https://github.com/user-attachments/assets/6bd502a4-2af0-4bf7-b12a-45800f8302c2)
+
 ## 🚀 주요 기능
 
 ### 1. 학생 관리 (선생님용)
