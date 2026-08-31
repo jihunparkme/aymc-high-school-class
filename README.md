@@ -4,6 +4,8 @@
 
 ![Image](https://github.com/user-attachments/assets/6bd502a4-2af0-4bf7-b12a-45800f8302c2)
 
+<img width="640" height="1384" alt="Image" src="https://github.com/user-attachments/assets/2c58355b-6ac2-4aad-b42a-2c1fc6195265" />
+
 ## 🚀 주요 기능
 
 ### 1. 학생 관리 (선생님용)
