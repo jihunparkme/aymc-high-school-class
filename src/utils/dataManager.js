@@ -382,6 +382,66 @@ export const loadAllWeeklyData = async () => {
   }
 }
 
+// --- Prayer Backup (지난 해 기도제목, 조회 전용) ---
+
+// 학생 백업이 있는 연도 목록(최신순). 실패 시 null.
+// PostgREST에는 DISTINCT가 없어, 직전에 찾은 연도보다 이전인 행을 하나씩 조회한다 (연도 수 + 1번).
+export const loadPrayerBackupYears = async () => {
+  try {
+    const years = []
+
+    while (true) {
+      let query = supabase
+        .from('prayer_request_backups')
+        .select('backup_year')
+        .eq('source_type', 'student')
+      if (years.length > 0) query = query.lt('backup_year', years[years.length - 1])
+
+      const { data, error } = await query.order('backup_year', { ascending: false }).limit(1)
+
+      if (error) throw error
+      if (data.length === 0) return years
+      years.push(data[0].backup_year)
+    }
+  } catch (error) {
+    console.error('Failed to load prayer backup years from Supabase:', error)
+    return null
+  }
+}
+
+// 특정 연도의 백업에서 이름에 검색어가 포함된 학생의 기록만 조회한다. 실패 시 null.
+export const searchPrayerBackups = async (year, studentName) => {
+  // 검색어의 %, _, \ 가 와일드카드로 해석되지 않도록 이스케이프한다. (*는 PostgREST가 %로 바꾸므로 제거)
+  const keyword = studentName.replace(/\*/g, '').replace(/[\\%_]/g, '\\$&')
+  if (!keyword) return []
+
+  try {
+    const { data, error } = await fetchAllRows(
+      'prayer_request_backups',
+      (query) => query.eq('backup_year', year).eq('source_type', 'student').ilike('name', `%${keyword}%`)
+    )
+
+    if (error) throw error
+
+    return data.map(row => ({
+      id: row.id,
+      studentId: row.source_id,
+      weekId: row.week_id,
+      inputDate: row.input_date,
+      name: row.name,
+      gender: row.gender,
+      gradeName: row.grade_name || '',
+      className: row.class_name || '',
+      teacherNames: row.homeroom_teacher_names || '',
+      prayerRequests: row.prayer_requests,
+      notes: row.notes || ''
+    }))
+  } catch (error) {
+    console.error(`Failed to search prayer backups (${year}) from Supabase:`, error)
+    return null
+  }
+}
+
 // --- Data Saving (Supabase Actions) ---
 
 const upsertRecord = async (table, idField, id, weekId, data, errorMsg) => {

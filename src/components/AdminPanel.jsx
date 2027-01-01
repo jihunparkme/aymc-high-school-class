@@ -7,6 +7,7 @@ import ClassManagement from './ClassManagement'
 import TeacherManagement from './TeacherManagement'
 import StudentManagement from './StudentManagement'
 import DataManagement from './DataManagement'
+import PrayerBackupView from './PrayerBackupView'
 
 export default function AdminPanel({ 
   data, 
@@ -71,6 +72,12 @@ export default function AdminPanel({
         >
           💾 데이터 관리
         </button>
+        <button
+          className={`tab-btn ${activeTab === 'backup' ? 'active' : ''}`}
+          onClick={() => setActiveTab('backup')}
+        >
+          🗄️ 지난 기도제목
+        </button>
       </div>
 
       <div className="admin-content">
@@ -94,6 +101,9 @@ export default function AdminPanel({
         )}
         {activeTab === 'data' && (
           <DataManagement data={data} />
+        )}
+        {activeTab === 'backup' && (
+          <PrayerBackupView />
         )}
       </div>
     </div>
