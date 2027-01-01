@@ -2,18 +2,8 @@ import { useState, useEffect } from 'react'
 import useWeekNavigation from '../hooks/useWeekNavigation'
 import { loadWeekData } from '../utils/dataManager'
 import LoadingIndicator from './LoadingIndicator'
+import { formatDateTime } from '../utils/formatDateTime'
 import '../styles/PrayerView.css'
-
-const formatCreatedAt = (isoString) => {
-  if (!isoString) return null
-  const d = new Date(isoString)
-  const yyyy = d.getFullYear()
-  const mm = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  const hh = String(d.getHours()).padStart(2, '0')
-  const min = String(d.getMinutes()).padStart(2, '0')
-  return `${yyyy}-${mm}-${dd} ${hh}:${min}`
-}
 
 /**
  * Shared component for PrayerView and NotesView.
@@ -174,8 +164,8 @@ export default function WeeklyListView({
                 <span className="attendance-emoji">{item.attendance ? '✅' : '❌'}</span>
               </div>
               <p className="prayer-text">{item.content}</p>
-              {formatCreatedAt(item.createdAt) && (
-                <span className="created-at">{formatCreatedAt(item.createdAt)}</span>
+              {formatDateTime(item.createdAt) && (
+                <span className="created-at">{formatDateTime(item.createdAt)}</span>
               )}
             </div>
           ))}

@@ -1,0 +1,222 @@
+/* 작은 글자도 읽히도록 전역 --text-secondary보다 진한 회색을 쓴다 */
+.prayer-view {
+  --backup-muted: #6e6e73;
+}
+
+.backup-search {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--grid-size);
+  margin-bottom: calc(var(--grid-size) * 4);
+}
+
+.backup-select,
+.backup-button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--radius-md);
+  font-size: 0.95rem;
+}
+
+.backup-select {
+  background-color: var(--bg-color);
+  color: var(--text-primary);
+}
+
+.backup-search .backup-input {
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+}
+
+.backup-button {
+  background-color: var(--text-primary);
+  color: white;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.backup-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.backup-choose {
+  margin-bottom: calc(var(--grid-size) * 2);
+  font-weight: 600;
+}
+
+.backup-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--grid-size);
+  list-style: none;
+}
+
+.backup-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: calc(var(--grid-size) * 1.5);
+  width: 100%;
+  padding: 16px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--card-bg);
+  color: var(--backup-muted);
+  font-size: 0.9rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.backup-choice strong {
+  font-size: 1.15rem;
+  color: var(--text-primary);
+}
+
+.backup-choice:hover {
+  border-color: var(--accent-color);
+}
+
+.backup-back {
+  min-height: 44px;
+  margin-bottom: var(--grid-size);
+  border: none;
+  background: none;
+  color: var(--accent-color);
+  font-size: 0.95rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.backup-profile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: calc(var(--grid-size) * 1.5);
+  margin-bottom: calc(var(--grid-size) * 2);
+  color: var(--backup-muted);
+}
+
+.prayer-view .backup-profile h3 {
+  margin: 0;
+  padding: 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+}
+
+.backup-count {
+  margin-left: auto;
+}
+
+/* 이름 줄 아래 한 줄 전체를 차지한다 */
+.backup-homeroom {
+  flex-basis: 100%;
+}
+
+/* 1년 한눈에 보기: 기록이 있는 달만 색을 채운다 */
+.backup-months {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 2px;
+}
+
+.backup-month-cell {
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background-color: var(--accent-color);
+  color: white;
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.backup-month-cell:disabled {
+  background-color: var(--bg-color);
+  color: var(--text-tertiary);
+  font-weight: 400;
+  cursor: default;
+}
+
+.backup-month-cell:focus-visible,
+.backup-button:focus-visible,
+.backup-select:focus-visible,
+.backup-choice:focus-visible,
+.backup-back:focus-visible {
+  outline: 3px solid var(--text-primary);
+  outline-offset: 1px;
+}
+
+.backup-hint {
+  margin-top: var(--grid-size);
+  font-size: 0.8rem;
+  color: var(--backup-muted);
+}
+
+.backup-month {
+  margin-top: calc(var(--grid-size) * 4);
+  scroll-margin-top: calc(var(--grid-size) * 2);
+}
+
+.backup-month h4 {
+  padding-bottom: var(--grid-size);
+  border-bottom: 2px solid var(--text-primary);
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+
+.backup-month ol {
+  list-style: none;
+}
+
+.backup-entry {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: var(--grid-size);
+  padding: calc(var(--grid-size) * 2.5) 0;
+}
+
+.backup-entry + .backup-entry {
+  border-top: 1px solid var(--border-color);
+}
+
+.backup-week-label {
+  font-weight: 700;
+  line-height: 1.8;
+  color: var(--accent-color);
+}
+
+.backup-prayer,
+.backup-notes {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  max-width: 40em;
+}
+
+.backup-prayer {
+  font-size: 1.1rem;
+  line-height: 1.7;
+}
+
+.backup-notes {
+  margin-top: var(--grid-size);
+  font-size: 0.9rem;
+  color: var(--backup-muted);
+}
+
+.backup-notes strong {
+  margin-right: 4px;
+  color: var(--text-primary);
+}
+
+.backup-date {
+  display: block;
+  margin-top: var(--grid-size);
+  font-size: 0.8rem;
+  color: var(--backup-muted);
+}

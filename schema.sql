@@ -288,3 +288,90 @@ INSERT INTO weekly_records (student_id, week_id, attendance) VALUES
 INSERT INTO teacher_weekly_records (teacher_id, week_id, attendance, notes, prayer_requests) VALUES
 (1, '2026년 02월 2주차', true, '교사 회의 참석', '반 아이들 건강'),
 (2, '2026년 02월 2주차', true, '', '가족 평안');
+
+
+-- ============================================================
+-- PRAYER REQUEST BACKUP (지난 해 기도제목 백업)
+--
+-- 주의: 운영 DB에서는 schema.sql 전체를 실행하지 말 것 (상단의 DROP TABLE로 데이터가 삭제됨).
+--       이 구역만 복사해서 Supabase SQL Editor에서 실행한다. 여러 번 실행해도 안전하다.
+-- ============================================================
+
+-- 원본 학생/교사가 삭제되어도 백업이 남도록 FK 없이 이름/성별을 복사해 둔다.
+CREATE TABLE IF NOT EXISTS prayer_request_backups (
+    id BIGSERIAL PRIMARY KEY,
+    backup_year INTEGER NOT NULL,
+    week_id VARCHAR(50) NOT NULL, -- 주일 주차 정보: 'YYYY년 MM월 N주차'
+    input_date TIMESTAMP WITH TIME ZONE, -- 입력 날짜 (원본 created_at)
+    name VARCHAR(100) NOT NULL,
+    gender VARCHAR(10),
+    grade_name VARCHAR(100), -- 학년
+    class_name VARCHAR(100), -- 반
+    homeroom_teacher_names TEXT, -- 담임 이름, 공동 담임은 ', '로 연결
+    attendance BOOLEAN, -- 해당 주차 출결 여부
+    prayer_requests TEXT NOT NULL,
+    notes TEXT, -- 특이사항
+    source_type VARCHAR(10) NOT NULL CHECK (source_type IN ('student', 'teacher')),
+    source_id INTEGER NOT NULL, -- 중복 백업 방지용 (동명이인 구분)
+    backed_up_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    UNIQUE(source_type, source_id, week_id)
+);
+
+-- 반/담임/출결/특이사항 컬럼 없이 이미 만든 테이블에도 적용되도록 추가
+ALTER TABLE prayer_request_backups
+    ADD COLUMN IF NOT EXISTS grade_name VARCHAR(100),
+    ADD COLUMN IF NOT EXISTS class_name VARCHAR(100),
+    ADD COLUMN IF NOT EXISTS homeroom_teacher_names TEXT,
+    ADD COLUMN IF NOT EXISTS attendance BOOLEAN,
+    ADD COLUMN IF NOT EXISTS notes TEXT;
+
+-- 앱에서는 조회만 가능 (추가/수정/삭제 정책 없음)
+ALTER TABLE prayer_request_backups ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read access on prayer_request_backups" ON prayer_request_backups;
+CREATE POLICY "Allow public read access on prayer_request_backups" ON prayer_request_backups FOR SELECT USING (true);
+GRANT SELECT ON prayer_request_backups TO anon, authenticated;
+
+-- 2026년 데이터 백업 (학생만, 기도제목이 있는 기록만).
+-- 다시 실행하면 기도제목/출결/특이사항은 최신 값으로 갱신하고, 반/담임은 처음 백업한 값을 유지한다.
+-- 기존 데이터 삭제와 새 학년 편성 전에 마지막으로 한 번 더 실행한다.
+-- 반/담임은 해당 주차 시점이 아니라 이 쿼리를 실행하는 시점의 편성 기준이다.
+INSERT INTO prayer_request_backups AS b
+    (backup_year, week_id, input_date, name, gender, grade_name, class_name, homeroom_teacher_names,
+     attendance, prayer_requests, notes, source_type, source_id)
+SELECT 2026, r.week_id, r.created_at, s.name, s.gender, g.name, c.name,
+    (SELECT STRING_AGG(t.name, ', ' ORDER BY t.name)
+     FROM class_teachers ct
+     JOIN teachers t ON t.id = ct.teacher_id
+     WHERE ct.class_id = s.class_id),
+    r.attendance, r.prayer_requests, NULLIF(BTRIM(r.notes, E' \t\r\n'), ''), 'student', s.id
+FROM weekly_records r
+JOIN students s ON s.id = r.student_id
+LEFT JOIN classes c ON c.id = s.class_id
+LEFT JOIN grades g ON g.id = c.grade_id
+WHERE r.week_id LIKE '2026년%'
+  AND BTRIM(r.prayer_requests, E' \t\r\n') <> ''
+ON CONFLICT (source_type, source_id, week_id) DO UPDATE SET
+    grade_name = COALESCE(b.grade_name, EXCLUDED.grade_name),
+    class_name = COALESCE(b.class_name, EXCLUDED.class_name),
+    homeroom_teacher_names = COALESCE(b.homeroom_teacher_names, EXCLUDED.homeroom_teacher_names),
+    prayer_requests = EXCLUDED.prayer_requests,
+    attendance = EXCLUDED.attendance,
+    notes = EXCLUDED.notes
+-- DB를 초기화해 같은 id가 다른 학생에게 다시 쓰인 경우, 이전 학생의 백업을 덮어쓰지 않는다.
+WHERE b.name = EXCLUDED.name;
+
+-- 백업 결과 확인: 학년, 반, 학생 이름 순으로 조회 (SQL Editor는 마지막 쿼리의 결과를 보여준다)
+SELECT
+    week_id AS "주차",
+    grade_name AS "학년",
+    class_name AS "반",
+    name AS "학생 이름",
+    gender AS "성별",
+    homeroom_teacher_names AS "담임",
+    attendance AS "출결",
+    prayer_requests AS "기도제목",
+    notes AS "특이사항",
+    input_date AS "입력 날짜"
+FROM prayer_request_backups
+WHERE backup_year = 2026 AND source_type = 'student'
+ORDER BY week_id, grade_name, class_name, name;
